@@ -1,0 +1,28 @@
+#version 460
+#extension GL_EXT_ray_query : require
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=0) uniform accelerationStructureEXT tlas;
+layout(binding=1,std430) buffer A { vec4 acc[]; };
+layout(push_constant) uniform P { uvec4 a; } pc; // w,h,frame,bounces
+uint s; uint rn(){ s=s*747796405u+2891336453u; uint w=((s>>((s>>28u)+4u))^s)*277803737u; return (w>>22u)^w; }
+float rf(){ return float(rn()>>8)*(1.0/16777216.0); }
+void main(){
+  uvec2 p=gl_GlobalInvocationID.xy; if(p.x>=pc.a.x||p.y>=pc.a.y) return;
+  s=p.x+p.y*pc.a.x+pc.a.z*7919u*4096u; rn();
+  vec2 uv=(vec2(p)+vec2(rf(),rf())-0.5*vec2(pc.a.xy))/float(pc.a.y);
+  vec3 ro=vec3(0,-90,30), rd=normalize(vec3(uv.x*0.9,1.0,-uv.y*0.9));
+  vec3 T=vec3(1), L=vec3(0); vec3 sun=normalize(vec3(0.5,-0.6,0.5));
+  for(uint b=0;b<=pc.a.w;b++){
+    rayQueryEXT q; rayQueryInitializeEXT(q,tlas,gl_RayFlagsOpaqueEXT,0xFF,ro,1e-3,rd,1e4);
+    while(rayQueryProceedEXT(q)){}
+    if(rayQueryGetIntersectionTypeEXT(q,true)==gl_RayQueryCommittedIntersectionNoneEXT){ L+=T*mix(vec3(0.9,0.85,0.8),vec3(0.3,0.5,0.9),clamp(rd.z,0,1)); break; }
+    float t=rayQueryGetIntersectionTEXT(q,true); mat4x3 m=rayQueryGetIntersectionObjectToWorldEXT(q,true);
+    vec3 op=rayQueryGetIntersectionObjectRayOriginEXT(q,true)+t*rayQueryGetIntersectionObjectRayDirectionEXT(q,true);
+    vec3 ao=abs(op); vec3 on=ao.x>ao.y&&ao.x>ao.z?vec3(sign(op.x),0,0):ao.y>ao.z?vec3(0,sign(op.y),0):vec3(0,0,sign(op.z));
+    vec3 n=normalize(m*vec4(on,0)); if(dot(n,rd)>0) n=-n; ro=ro+rd*t+n*1e-3; T*=vec3(0.6,0.45,0.3);
+    rayQueryEXT h; rayQueryInitializeEXT(h,tlas,gl_RayFlagsOpaqueEXT|gl_RayFlagsTerminateOnFirstHitEXT,0xFF,ro,1e-3,sun,1e4); while(rayQueryProceedEXT(h)){}
+    if(rayQueryGetIntersectionTypeEXT(h,true)==gl_RayQueryCommittedIntersectionNoneEXT) L+=T*3.0*max(0,dot(n,sun));
+    float z=rf()*2-1,a=rf()*6.2831853; rd=normalize(n+vec3(sqrt(1-z*z)*vec2(cos(a),sin(a)),z));
+  }
+  uint i=p.x+p.y*pc.a.x; acc[i]=(pc.a.z==0?vec4(0):acc[i])+vec4(L,1);
+}

@@ -1,0 +1,10 @@
+import { launch } from './cdp.mjs'; const B = await launch({ w:412, h:892, dpr:3, url:'file:///data/user/0/cc.codroid/files/home/workspace/limu/web/index.html', opt:{tau:1} }); await B.until('window.LM&&LM.done===1', 15000);
+console.log(await B.ev(`(()=>{const S=LM.S,g=document.querySelector('#c').getContext('webgl2');LM.stop();const px=new Uint8Array(4),sync=()=>{g.bindFramebuffer(g.FRAMEBUFFER,null);g.readPixels(0,0,1,1,g.RGBA,g.UNSIGNED_BYTE,px)};const out=[];
+const T=(n,set,f)=>{Object.assign(S,{tau:1,ex:0,cut:0,az:-1.15,el:.16,zoom:1,tx:0,ty:0,tz:.47,hi:0},set);for(let i=0;i<3;i++)f();sync();const a=performance.now();for(let i=0;i<16;i++)f();sync();out.push(n.padEnd(10)+' '+((performance.now()-a)/16).toFixed(1)+' ms  主 '+LM.LS.main.n+'件/'+(LM.LS.main.tri/1e6).toFixed(2)+'M  影 '+LM.LS.sun.n+'件/'+(LM.LS.sun.tri/1e6).toFixed(2)+'M  全影 '+LM.LS.all.n+'件/'+(LM.LS.all.tri/1e6).toFixed(2)+'M')};
+const full={},near={zoom:22,el:-.03,tz:.21,ty:-12},step=()=>{S.az+=.05;LM.realtime()},same=()=>{LM.realtime()};
+T('整塔 转',full,step);T('整塔 不转',full,same);T('贴近 转',near,step);T('贴近 不转',near,same);
+const od=g.drawArraysInstanced.bind(g),oV=g.viewport.bind(g);let vp=0;g.viewport=(a,b,c,d)=>{vp=c;oV(a,b,c,d)};
+g.drawArraysInstanced=(...a)=>{if(vp!==2048)od(...a)};T('整塔 只主画面',full,step);T('贴近 只主画面',near,step);
+g.drawArraysInstanced=(...a)=>{if(vp===2048)od(...a)};T('整塔 只阴影',full,step);T('贴近 只阴影',near,step);
+g.drawArraysInstanced=(...a)=>{if(vp!==2048)od(...a)};LM.scale=.5;T('贴近主 半分辨率',near,step);T('整塔主 半分辨率',full,step);
+return out.join('\\n')})()`)); await B.close(); process.exit(0);

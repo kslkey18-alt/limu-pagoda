@@ -1,0 +1,13 @@
+#version 460
+#extension GL_EXT_ray_query : require
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x=8,local_size_y=8) in;
+#include "common.glsl"
+#include "wf.glsl"
+
+void main(){ uvec2 px=gl_GlobalInvocationID.xy; if(px.x>=pc.W||px.y>=pc.Hh) return; uint pi=px.x+px.y*pc.W; seedPix(pi,1u); vec3 ro,rd; camRay(px,ro,rd); seedPix(pi,3u); float t=uintBitsToFloat(Hit[pi].w);
+  float tau=fogTau(ro,rd,t,P),A=1.0-exp(-tau); if(A<1e-4) return; float ts=-log(1.0-ld2(2u).x*A); float e0=exp(-max(ro.z,0.0)/P.fog2.x)*P.fog.w; float d=abs(rd.z)<1e-4?ts/e0:-P.fog2.x/rd.z*log(max(1.0-ts*rd.z/(e0*P.fog2.x),1e-6)); vec3 x=ro+rd*min(d,t); float g=P.fog2.y,c=dot(rd,P.sun.xyz); float ph=(1.0-g*g)/(4.0*PI*pow(1.0+g*g-2.0*g*c,1.5)); vec3 S=P.fog.rgb;
+  if(P.fog2.z>0.0) S*=mix(1.0,0.45+1.15*fbm(vec3(x.xy*0.020+P.misc.x*0.02,x.z*0.055)+vec3(0,0,P.misc.x*0.03),3),P.fog2.z);
+  if(max(P.sunC.r,P.sunC.b)>1e-3){ rayQueryEXT q; rayQueryInitializeEXT(q,tlasP,gl_RayFlagsOpaqueEXT|gl_RayFlagsTerminateOnFirstHitEXT,0x02,x,1e-3,P.sun.xyz,400.0); while(rayQueryProceedEXT(q)){} if(rayQueryGetIntersectionTypeEXT(q,true)==gl_RayQueryCommittedIntersectionNoneEXT) S+=P.sunC.rgb*ph*sunT(x.z); }
+  if(pc.nL>0u){ float ws=0.0,wk=0.0; int k=-1; for(int i=0;i<6;i++){ int j=int(rf()*float(pc.nL)); vec3 e=L[2*j].xyz-x; float w=L[2*j+1].g/(dot(e,e)+1.0); ws+=w; if(w>0.0&&rf()*ws<w){ k=j; wk=w; } } if(k>=0){ vec3 dl=L[2*k].xyz-x; S+=min(L[2*k+1].rgb/(4.0*PI*(dot(dl,dl)+1.0))*(ws/6.0)/wk*float(pc.nL),vec3(1.2))*0.6; } }
+  addC(pi,A*S); }

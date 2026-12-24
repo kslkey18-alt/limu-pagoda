@@ -1,0 +1,2 @@
+import { launch } from './cdp.mjs'; import fs from 'node:fs'; const B = await launch({ w:412, h:892, dpr:2, url:'file:///data/user/0/cc.codroid/files/home/workspace/limu/web/index.html', opt:{tau:1,keep:true} }); await B.until('window.LM&&LM.done===1', 15000);
+await B.ev(`LM.stop();shEvery=1;Object.assign(S,${process.argv[2]});0`); for(const [n,a,b] of [['ma',0,0],['mb',1,0],['mc',0,1]]) { await B.ev(`LM.nomask=${a};LM.nosun=${b};realtime();0`); await B.sleep(120); await B.shot('../test/'+n+'.png'); } await B.close(); process.exit(0);

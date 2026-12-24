@@ -1,0 +1,36 @@
+#version 460
+#extension GL_EXT_ray_query : require
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x=8,local_size_y=8) in;
+#include "common.glsl"
+#include "wf.glsl"
+// 反弹光线命中时只取平均色，不算纹理
+M lite(Inst it,vec3 wp,vec3 op,vec3 n){
+  uint m=it.mat&0xFFu; float h=float(pcg(it.seed)>>8)*(1.0/16777216.0); float age=P.mat.x; M r; r.emit=vec3(0); r.metal=0.0; r.rough=0.7; r.spec=0.04; r.n=n; vec3 a;
+  if(m==0u){ float d=length(wp.xy); a=mix(vec3(0.165,0.158,0.142),vec3(0.105,0.095,0.050),smoothstep(47.0,62.0,d))*(1.0-0.45*P.mat.z); }
+  else if(m==1u) a=mix(vec3(0.30,0.287,0.255),vec3(0.19,0.18,0.14),age); else if(m==12u) a=vec3(0.22,0.18,0.155);
+  else if(m==2u||m==4u||m==11u||m==3u){ a=m==3u?vec3(0.43,0.25,0.125):vec3(0.565,0.36,0.188); a*=0.9+0.2*h; a=mix(a,vec3(0.105,0.075,0.055)*(0.7+0.6*h),age); }
+  else if(m==5u) a=mix(vec3(0.115,0.123,0.130),vec3(0.12,0.11,0.08),age*0.8);
+  else if(m==6u){ a=vec3(0.20,0.18,0.16); r.metal=0.8*(1.0-0.6*age); r.rough=0.5; } else if(m==13u){ a=vec3(0.95,0.64,0.24); r.metal=1.0; r.rough=0.4; } else if(m==10u){ a=vec3(0.5,0.33,0.16); r.metal=0.8; r.rough=0.5; }
+  else if(m==7u) a=mix(vec3(0.27,0.085,0.050),vec3(0.20,0.11,0.075),age*0.8); else if(m==9u) a=mix(vec3(0.21,0.047,0.028),vec3(0.10,0.06,0.042),age*0.85);
+  else if(m==8u){ float lvl=float((it.mat>>8)&0xFFu); a=mix(vec3(0.62,0.56,0.44),vec3(0.40,0.35,0.27),age*0.6); r.emit=vec3(1.0,0.47,0.145)*P.lit.y*smoothstep(0.0,0.6,P.lit.x-lvl)*0.85; }
+  else if(m==18u){ a=vec3(0.8,0.6,0.4); r.emit=vec3(1.0,0.50,0.17)*P.lit.z; } else if(m==16u) a=vec3(0.075,0.085,0.12); else if(m==17u) a=vec3(0.45,0.30,0.21); else a=vec3(0.3);
+  if(P.mat.y>0.0&&n.z>0.5) a=mix(a,vec3(0.8,0.83,0.9),clamp(P.mat.y*1.3-0.2,0.0,1.0)*0.85); r.alb=a; return r; }
+float D(float c,float a2){ float k=c*c*(a2-1.0)+1.0; return a2/(PI*k*k); }
+float G1(float c,float a2){ return 2.0*c/(c+sqrt(a2+(1.0-a2)*c*c)); }
+vec3 bsdfCos(M m,vec3 v,vec3 l,vec3 F0){ float nl=dot(m.n,l),nv=max(dot(m.n,v),1e-3); if(nl<=0.0) return vec3(0); vec3 h=normalize(v+l); float a=m.rough*m.rough,a2=max(a*a,1e-5); vec3 F=F0+(1.0-F0)*pow(1.0-max(dot(v,h),0.0),5.0);
+  vec3 s=F*min(D(max(dot(m.n,h),0.0),a2)*G1(nl,a2)*G1(nv,a2)/(4.0*nv*nl),60.0); return (m.alb*(1.0-m.metal)*(1.0-F)/PI+s)*nl; }
+
+bool occP(vec3 o,vec3 d,float tm){ rayQueryEXT q; rayQueryInitializeEXT(q,tlasP,gl_RayFlagsOpaqueEXT|gl_RayFlagsTerminateOnFirstHitEXT,0x02,o,1e-3,d,tm); while(rayQueryProceedEXT(q)){} return rayQueryGetIntersectionTypeEXT(q,true)!=gl_RayQueryCommittedIntersectionNoneEXT; }
+void main(){ uvec2 px=gl_GlobalInvocationID.xy; if(px.x>=pc.W||px.y>=pc.Hh) return; uint pi=px.x+px.y*pc.W,r=pi*5u; vec4 q0=Rq[r],q1=Rq[r+1u]; if(q1.w<0.5||q1.r+q1.g+q1.b<1e-5) return; seedPix(pi,4u); vec3 ro=q0.xyz,rd=octU(floatBitsToUint(q0.w)),T=q1.rgb*pc.indW,C=vec3(0); bool sp=q1.w>2.5; float fl=q1.w;
+  for(uint b=1u;b<=pc.bounces;b++){
+    rayQueryEXT q; if(sp) rayQueryInitializeEXT(q,tlas,gl_RayFlagsOpaqueEXT,0x02,ro,1e-3,rd,3000.0); else rayQueryInitializeEXT(q,tlasP,gl_RayFlagsOpaqueEXT,0x02,ro,1e-3,rd,3000.0); while(rayQueryProceedEXT(q)){}
+    bool hit=rayQueryGetIntersectionTypeEXT(q,true)!=gl_RayQueryCommittedIntersectionNoneEXT; float t=hit?rayQueryGetIntersectionTEXT(q,true):3000.0;
+    if(P.fog.w>0.0&&(sp||!hit)){ float tr=exp(-fogTau(ro,rd,t,P)); C+=T*(1.0-tr)*(P.fog.rgb+P.sunC.rgb*0.05); T*=tr; }
+    if(!hit){ C+=T*sky(rd,0); break; }
+    uint ii=uint(rayQueryGetIntersectionInstanceCustomIndexEXT(q,true)),pr=uint(rayQueryGetIntersectionPrimitiveIndexEXT(q,true)); Inst it=In[ii]; uint k=(it.to+pr)*3u; vec3 v0=V[I[k]+it.vo].xyz,v1=V[I[k+1u]+it.vo].xyz,v2=V[I[k+2u]+it.vo].xyz; mat3 m3=mat3(rayQueryGetIntersectionObjectToWorldEXT(q,true)); vec3 n=normalize(cross(m3*(v1-v0),m3*(v2-v0))); if(dot(n,rd)>0.0) n=-n; vec3 x=ro+rd*t;
+    M m=lite(it,x,vec3(0),n); if(m.emit.r>0.0) C+=T*min(m.emit,vec3(fl>1.5?20.0:6.0)); vec3 o=x+n*(1.5e-3+t*2e-5); vec3 A=m.alb*(1.0-0.6*m.metal);
+    if(P.sunC.r+P.sunC.b>1e-3){ vec3 l=sunDir(vec2(rf(),rf())); float nl=dot(l,n); if(nl>0.0&&!occP(o,l,3000.0)) C+=T*A*(nl/PI)*P.sunC.rgb*sunT(x.z)*spotL(x); }
+    if(pc.nL>0u&&b<=1u){ int s=int(rf()*float(pc.nL)); float w0=0.0,ws=0.0; int kk=-1; for(int i=0;i<4;i++){ int j=int(rf()*float(pc.nL)); vec3 d=L[2*j].xyz-o; float r2=dot(d,d)+0.04,w=max(dot(n,d),0.0)*inversesqrt(r2)/r2*L[2*j+1].g; ws+=w; if(w>0.0&&rf()*ws<w){ kk=j; w0=w; } } if(kk>=0){ vec3 d=L[2*kk].xyz-o; float rr=length(d); if(!occP(o,d/rr,rr-L[2*kk].w-0.02)) C+=T*min(A*max(dot(n,d/rr),0.0)/PI*L[2*kk+1].rgb/(rr*rr+0.02)*(ws/4.0)/w0*float(pc.nL),vec3(6.0)); } }
+    if(b==pc.bounces) break; T*=A; float kq=clamp(max(T.r,max(T.g,T.b))*1.6,0.1,1.0); if(rf()>kq) break; T/=kq; float z=1.0-2.0*rf(),ph=rf()*2.0*PI; rd=normalize(n+vec3(sqrt(max(1.0-z*z,0.0))*vec2(cos(ph),sin(ph)),z)*0.999); ro=o; sp=false; fl=1.0; }
+  addC(pi,C); }

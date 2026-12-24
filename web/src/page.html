@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"><meta name="theme-color" content="#eee5d2"><title>立木 · 可以拆开的木塔</title>
+<style>
+:root{--ink:#2a221b;--mid:#6f6252;--red:#a5301b;--paper:#eee5d2;--line:rgba(42,34,27,.26)}
+*{box-sizing:border-box;margin:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;overflow:hidden;background:var(--paper);color:var(--ink);font-family:"Noto Serif CJK SC","Noto Serif SC","Source Han Serif SC","Songti SC",STSong,serif;-webkit-user-select:none;user-select:none;overscroll-behavior:none}
+canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none;display:block}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+button:focus-visible,input:focus-visible{outline:2px solid var(--red);outline-offset:3px;border-radius:4px}
+#title{position:fixed;left:calc(20px + env(safe-area-inset-left));top:calc(18px + env(safe-area-inset-top));writing-mode:vertical-rl;pointer-events:none;display:flex;align-items:flex-start;gap:7px}
+#title h1{font-size:34px;font-weight:600;letter-spacing:.24em;line-height:1}
+#title p{font-size:12px;letter-spacing:.22em;color:var(--mid);line-height:1.5;padding-top:3px}
+#title{transition:opacity .35s}.near #title{opacity:0}#tools{border-radius:22px;transition:background .35s}.near #tools{background:rgba(238,229,210,.86)}
+#seal{position:absolute;right:3px;top:88px;writing-mode:horizontal-tb;width:26px;height:26px;border-radius:4px;background:var(--red);color:var(--paper);font-size:11px;line-height:12px;text-align:center;padding-top:1px;letter-spacing:0;display:grid;place-content:center}
+#tools{position:fixed;right:calc(14px + env(safe-area-inset-right));top:calc(14px + env(safe-area-inset-top));display:flex;gap:2px}
+#tools button{height:40px;padding:0 11px;font-size:14px;letter-spacing:.08em;color:var(--mid);border-radius:20px}
+#tools button.on{color:var(--red)}
+#foot{position:fixed;left:0;right:0;bottom:0;height:calc(168px + env(safe-area-inset-bottom));background:linear-gradient(rgba(238,229,210,0),rgba(238,229,210,.93) 34px);pointer-events:none}.wide #foot{height:104px}.carded:not(.wide) #foot{height:calc(151px + env(safe-area-inset-bottom));background:rgba(238,229,210,.93)}
+#panel{position:fixed;left:0;right:0;bottom:0;padding:6px calc(22px + env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) calc(22px + env(safe-area-inset-left));max-width:760px;margin:0 auto}
+#row{display:flex;justify-content:space-between;align-items:baseline;gap:12px;font-size:14px;padding-left:46px}
+#sa{letter-spacing:.06em;white-space:nowrap}#sb{color:var(--mid);font-size:12.5px;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#bar{display:flex;align-items:center;gap:12px;height:44px}
+#bPlay{flex:none;width:34px;height:34px;border-radius:50%;border:1.4px solid var(--ink);position:relative}
+#bPlay::before{content:"";position:absolute;left:12px;top:8.5px;border-left:12px solid var(--ink);border-top:7px solid transparent;border-bottom:7px solid transparent}
+#bPlay.pause::before{border:0;left:11px;top:9px;width:9px;height:13px;border-left:3px solid var(--ink);border-right:3px solid var(--ink);box-sizing:content-box;width:4px}
+#bPlay.again::before,#bPlay.back::before{border:0;left:9px;top:9px;width:11px;height:11px;border:1.8px solid var(--ink);border-right-color:transparent;border-radius:50%;box-sizing:content-box}
+#bPlay.again::after,#bPlay.back::after{content:"";position:absolute;left:19.5px;top:7.5px;border-left:6px solid var(--ink);border-top:4px solid transparent;border-bottom:4px solid transparent;transform:rotate(38deg)}
+#sl{-webkit-appearance:none;appearance:none;flex:1;min-width:0;height:44px;background:none;margin:0;--p:0%;touch-action:none}
+#sl::-webkit-slider-runnable-track{height:3px;border-radius:2px;background:linear-gradient(90deg,var(--red) var(--p),var(--line) var(--p))}
+#sl::-moz-range-track{height:3px;border-radius:2px;background:linear-gradient(90deg,var(--red) var(--p),var(--line) var(--p))}
+#sl::-webkit-slider-thumb{-webkit-appearance:none;width:24px;height:24px;margin-top:-10.5px;border-radius:50%;background:var(--paper);border:1.6px solid var(--ink);box-shadow:0 1px 5px rgba(60,40,20,.28)}
+#sl::-moz-range-thumb{width:22px;height:22px;border-radius:50%;background:var(--paper);border:1.6px solid var(--ink)}
+#tabs{display:flex;justify-content:space-around}
+#tabs button{flex:1;height:44px;font-size:17px;letter-spacing:.2em;padding-left:.2em;color:var(--mid);position:relative}
+#tabs button.on{color:var(--ink);font-weight:600}#tabs button.on::after{content:"";position:absolute;left:50%;bottom:4px;width:5px;height:5px;margin-left:-2.5px;border-radius:50%;background:var(--red)}
+#card{position:fixed;left:0;right:0;bottom:calc(150px + env(safe-area-inset-bottom));max-width:560px;margin:0 auto;padding:12px 22px 10px;opacity:0;transform:translateY(12px);pointer-events:none;transition:opacity .25s,transform .25s;background:linear-gradient(rgba(238,229,210,0),rgba(238,229,210,.93) 24px)}
+#card.on{opacity:1;transform:none;pointer-events:auto}
+#card header{display:flex;align-items:baseline;gap:10px;border-top:1.5px solid var(--red);padding-top:10px}
+#cn{font-size:25px;font-weight:600;letter-spacing:.08em;line-height:1.1}#cp{font-family:"Noto Serif",Georgia,serif;font-size:14px;color:var(--mid);flex:1}
+#ct{font-size:14.5px;line-height:1.62;margin-top:7px;text-wrap:pretty}
+#cm{font-size:12.5px;color:var(--mid);margin-top:6px;display:flex;flex-wrap:wrap;gap:2px 14px;font-variant-numeric:tabular-nums}#cm i{font-style:normal;white-space:nowrap}
+#ca{display:flex;gap:10px;margin-top:8px}#ca button{height:38px;padding:0 16px;border:1.2px solid var(--line);border-radius:19px;font-size:14px;background:rgba(238,229,210,.7)}#ca #bIso{border-color:var(--red);color:var(--red)}
+#bX{width:38px;height:38px;margin:-10px -10px -10px 0;font-size:21px;line-height:38px;color:var(--mid);font-family:sans-serif}
+#list{position:fixed;inset:0;background:var(--paper);opacity:0;pointer-events:none;transition:opacity .22s;overflow:auto;-webkit-overflow-scrolling:touch;padding:calc(18px + env(safe-area-inset-top)) 20px calc(28px + env(safe-area-inset-bottom))}
+#list.on{opacity:1;pointer-events:auto}#list>div{max-width:760px;margin:0 auto}#list header{display:flex;justify-content:space-between;align-items:center}
+#list h2{font-size:24px;letter-spacing:.14em}#lx{width:44px;height:44px;margin-right:-10px;font-size:22px;font-family:sans-serif;color:var(--mid)}
+#list p{font-size:13.5px;line-height:1.7;color:var(--mid);margin-top:4px}#list h3{font-size:14px;color:var(--red);letter-spacing:.12em;margin:18px 0 8px;font-weight:600}
+#lb>div{display:flex;flex-wrap:wrap;gap:8px}#lb button{height:42px;padding:0 13px;border:1.2px solid var(--line);border-radius:21px;font-size:15.5px;letter-spacing:.04em}#lb button.on{border-color:var(--red);color:var(--red)}#lb small{font-size:11.5px;color:var(--mid);margin-left:7px;font-variant-numeric:tabular-nums;letter-spacing:0}
+#hint{position:fixed;left:0;right:0;top:calc(66px + env(safe-area-inset-top));text-align:center;font-size:14px;letter-spacing:.06em;color:var(--mid);opacity:0;transition:opacity .5s;pointer-events:none}#hint.on{opacity:1}
+#load{position:fixed;inset:0;background:var(--paper);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;transition:opacity .7s;padding:0 30px;text-align:center}#load.off{opacity:0;pointer-events:none}#load b{font-size:30px;letter-spacing:.3em;padding-left:.3em}#load span{font-size:14px;color:var(--mid);line-height:1.7}
+.wide #panel{max-width:620px}.wide #card{left:22px;right:auto;bottom:20px;width:330px;background:none;padding:0;z-index:1}.wide.carded #title{opacity:0}.wide #tabs{position:absolute;right:calc(100% + 0px);bottom:10px;width:0;display:contents}.wide #panel{display:grid;grid-template-columns:1fr auto;column-gap:22px;align-items:center;max-width:720px;left:350px;right:22px;margin:0 auto}.wide #row{grid-column:1/2}.wide #bar{grid-column:1/2}.wide #tabs{display:flex;position:static;width:auto;grid-column:2;grid-row:1/3}.wide #tabs button{padding:0 9px;letter-spacing:.1em}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+#mark{position:fixed;left:0;top:0;width:30px;height:30px;margin:-15px 0 0 -15px;border:1.6px solid var(--red);border-radius:50%;opacity:0;pointer-events:none;transition:opacity .2s}#mark.on{opacity:1}
+</style></head><body>
+<canvas id="c" aria-label="可以旋转、拆开、剖开的木塔三维模型"></canvas>
+<div id="title"><h1>立木</h1><p>九万九千九百七十四件</p></div>
+<div id="tools"><button id="bList">名录</button><button id="bSpin">自转</button><button id="bHome">复位</button></div>
+<div id="mark"></div><div id="hint">单指转 · 双指缩放 · 点一下看它叫什么</div>
+<section id="card" aria-live="polite"><header><span id="cn"></span><span id="cp"></span><button id="bX" aria-label="关闭">×</button></header><p id="ct"></p><div id="cm"></div><div id="ca"><button id="bIso">只看它</button><button id="bGo">凑近看</button></div></section>
+<div id="foot"></div><div id="panel"><div id="row"><span id="sa"></span><span id="sb"></span></div><div id="bar"><button id="bPlay" aria-label="播放或暂停"></button><input type="range" id="sl" min="0" max="1000" value="0" aria-label="进度"></div><div id="tabs"><button data-m="tau">搭建</button><button data-m="ex">拆开</button><button data-m="cut">剖开</button></div></div>
+<div id="list"><div><header><h2>名录</h2><button id="lx" aria-label="关闭">×</button></header><p>点一个名字，塔上就只留下它。参照应县佛宫寺释迦塔，细部按《营造法式》推定，是艺术复原，不是测绘。</p><div id="lb"></div></div></div>
+<div id="load"><b>立木</b><span>正在备料</span></div>
+<script id="data" type="text/plain" data-n="@@RAW@@">@@DATA@@</script>
+<script>
+'use strict';
+@@JS@@
+</script></body></html>

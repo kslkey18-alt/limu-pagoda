@@ -1,0 +1,119 @@
+#version 460
+#extension GL_EXT_ray_query : require
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x=8,local_size_y=8) in;
+#include "common.glsl"
+struct Inst { uint vo,to,mat,seed; vec4 sc; };
+struct Part { vec4 r0,r1,r2; vec4 sc; uint mat,seed,a,b; };
+layout(binding=0) uniform accelerationStructureEXT tlas;
+layout(binding=1,std430) readonly buffer B1 { Params P; };
+layout(binding=2,std430) readonly buffer B2 { vec4 V[]; };
+layout(binding=3,std430) readonly buffer B3 { uint I[]; };
+layout(binding=4,std430) readonly buffer B4 { Inst In[]; };
+layout(binding=5,std430) buffer B5 { vec4 acc[]; };
+layout(binding=6,std430) buffer B6 { vec4 aux[]; };   // 反照率 rgb + 深度
+layout(binding=7,std430) buffer B7 { vec4 nrm[]; };
+layout(binding=8,std430) readonly buffer B8 { vec4 L[]; };  // 灯：位置+半径，颜色+0
+layout(binding=9,std430) readonly buffer B9 { uint TP[]; };   // 合并组：三角形 -> 零件
+layout(binding=10,std430) readonly buffer B10 { Part Pt[]; };
+layout(push_constant) uniform PC { uint W,Hh,seed,spp,first,bounces,nL,aov; } pc;
+struct M { vec3 alb,n,emit; float rough,metal,spec; };
+const uint NOHIT=0xFFFFFFFFu;
+bool occ(vec3 o,vec3 d,float tm){ rayQueryEXT q; rayQueryInitializeEXT(q,tlas,gl_RayFlagsOpaqueEXT|gl_RayFlagsTerminateOnFirstHitEXT,0x02,o,1e-3,d,tm); while(rayQueryProceedEXT(q)){} return rayQueryGetIntersectionTypeEXT(q,true)!=gl_RayQueryCommittedIntersectionNoneEXT; }
+vec3 octD(uint p){ vec2 e=vec2(float(int(p<<16)>>16),float(int(p)>>16))/32767.0; vec3 v=vec3(e,1.0-abs(e.x)-abs(e.y)); if(v.z<0.0) v.xy=(1.0-abs(v.yx))*vec2(v.x>=0.0?1.0:-1.0,v.y>=0.0?1.0:-1.0); return normalize(v); }
+// 木纹：把零件当成从一根原木里锯出来的，年轮在三维空间里算，所以端面是弧、侧面是山纹
+vec3 wood(vec3 p,uint sd,int ax,vec3 c0,vec3 c1,float foot,out float bump){
+  if(ax==2) p=p.zxy; vec3 r=vec3(h31(ivec3(sd,1,2)),h31(ivec3(sd,3,4)),h31(ivec3(sd,5,6)));
+  vec3 q=p+vec3(r.x*40.0,0,0); vec2 c=q.yz+(r.yz-0.5)*vec2(0.34,0.5)+vec2(0.0,0.10);
+  bump=0.0; float tone=0.86+0.30*r.y; vec3 col=mix(c0,c1,0.30);
+  if(foot<0.030){
+    c+=0.030*(vec2(vnoise(vec3(q.x*0.9,q.yz*3.0)),vnoise(vec3(q.x*0.9+31.0,q.yz*3.0)))-0.5)*2.0; float rr=length(c)+0.006*vnoise(vec3(q.x*2.0,c*22.0));
+    float ph=rr/(0.0075+0.004*r.x); float f=fract(ph), id=floor(ph); float ring=smoothstep(0.05,0.80,f)*(1.0-smoothstep(0.90,1.0,f)); float k=smoothstep(0.030,0.004,foot);
+    ring*=0.55+0.65*h31(ivec3(id,sd,9)); col=mix(col,mix(c0,c1,ring*0.95),k); bump=ring*k;
+    if(foot<0.004){ float k2=smoothstep(0.004,0.0008,foot); float fb=vnoise(vec3(q.x*9.0,q.yz*420.0)), fb2=vnoise(vec3(q.x*26.0,q.yz*900.0)); col*=mix(1.0,0.80+0.26*fb+0.14*fb2,k2); col*=1.0-0.30*k2*smoothstep(0.80,0.93,vnoise(vec3(q.x*14.0,q.yz*560.0+7.0))); bump+=(fb*0.5+fb2*0.3)*k2; }
+    float bl=fbm(vec3(q.x*0.7,q.yz*5.0)+r*9.0,3); col*=0.84+0.34*bl;
+  }
+  return col*tone*vec3(1.0+0.05*(r.z-0.5),1.0,1.0-0.10*(r.z-0.5));
+}
+M material(Inst it,vec3 wp,vec3 op,vec3 n,float foot,int lod){
+  uint m=it.mat&0xFFu; float lvl=float((it.mat>>8)&0xFFu); uint sd=it.seed; vec3 p=op*it.sc.xyz; float h=h31(ivec3(sd,11,12)); M r; r.emit=vec3(0); r.metal=0.0; r.rough=0.6; r.spec=0.04; r.n=n; float age=P.mat.x; float bump=0.0; bool isWood=false; vec3 a;
+  if(m==0u){ // 地面：近处石板院子，外圈土与草
+    float d=length(wp.xy); vec2 g=wp.xy/vec2(1.45,1.05); g.x+=0.5*mod(floor(g.y),2.0); vec2 id=floor(g),f=fract(g); float hs=h31(ivec3(id,5)); vec2 e=min(f,1.0-f)*vec2(1.45,1.05); float gap=smoothstep(0.004,0.016+foot,min(e.x,e.y)); float ns=fbm(vec3(wp.xy*2.3,1.0),lod>0?4:2);
+    vec3 st=vec3(0.215,0.205,0.185)*(0.68+0.42*hs)*(0.72+0.55*ns); st*=mix(0.32,1.0,gap); float edge=smoothstep(47.0,62.0,d+7.0*(fbm(vec3(wp.xy*0.12,4.0),3)-0.5)*2.0+5.0*(hs-0.5));
+    float gn=fbm(vec3(wp.xy*0.55,8.0),lod>0?5:2); vec3 gr=mix(vec3(0.15,0.120,0.072),vec3(0.085,0.10,0.036),smoothstep(0.35,0.62,gn))*(0.6+0.7*fbm(vec3(wp.xy*7.0,2.0),lod>0?3:1)); a=mix(st,gr,edge); r.rough=0.75;
+    float pud=P.mat.z>0.0?smoothstep(0.60-0.32*P.mat.z,0.68-0.30*P.mat.z,fbm(vec3(wp.xy*0.17,21.0),4)+0.10*(1.0-gap)+0.03*(hs-0.5)):0.0; a*=1.0-0.45*P.mat.z; r.rough=mix(mix(0.75,0.34,P.mat.z),0.035,pud); r.spec=mix(0.04,0.035,pud); a*=1.0-0.55*pud;
+    if(pud<0.5&&lod>0){ float b=fbm(vec3(wp.xy*9.0,1.0),3); r.n=normalize(vec3((hs-0.5)*0.03+0.10*(b-0.5),(h31(ivec3(id,8))-0.5)*0.03,1.0)); }
+  } else if(m==1u||m==12u){ vec3 q=wp; float s=fbm(q*3.1+h*50.0,lod>0?4:2),sp=lod>0&&foot<0.01?vnoise(q*160.0):0.5; a=(m==1u?vec3(0.33,0.315,0.28):vec3(0.24,0.20,0.17))*(0.72+0.38*h)*(0.70+0.55*s)*(0.86+0.28*sp); a*=mix(vec3(1),vec3(0.62,0.62,0.56)*(0.75+0.5*s),age); r.rough=0.72; }
+  else if(m==2u||m==4u||m==11u){ isWood=true; a=wood(p,sd,m==4u?2:0,vec3(0.66,0.445,0.245),vec3(0.40,0.205,0.085),lod>0?foot:1.0,bump); r.rough=0.5; if(m==11u) a*=0.86; }
+  else if(m==3u){ isWood=true; a=wood(p,sd,0,vec3(0.52,0.315,0.165),vec3(0.27,0.130,0.055),lod>0?foot:1.0,bump); r.rough=0.48; }
+  else if(m==5u){ float s=fbm(wp*2.0,lod>0?3:1); a=vec3(0.125,0.135,0.142)*(0.60+0.75*h)*(0.75+0.5*s); if(lod>0&&foot<0.02) a*=0.88+0.24*vnoise(wp*90.0); vec3 old=mix(vec3(0.15,0.14,0.115),vec3(0.13,0.125,0.06),smoothstep(0.45,0.7,fbm(wp*0.9+3.0,3)))*(0.6+0.7*h); a=mix(a,old,age*0.8); r.rough=0.58; }
+  else if(m==6u){ float s=fbm(wp*6.0,3); a=mix(vec3(0.20,0.19,0.18),vec3(0.22,0.11,0.055),age*smoothstep(0.35,0.65,s)); r.metal=0.9*(1.0-0.6*age); r.rough=mix(0.36,0.62,age)+0.1*s; }
+  else if(m==7u){ float s=fbm(wp*vec3(1.2,1.2,2.2),lod>0?4:2); a=vec3(0.36,0.105,0.060)*(0.78+0.45*s); a=mix(a,vec3(0.25,0.135,0.09)*(0.6+0.8*s),age*0.8); r.rough=0.85; }
+  else if(m==8u){ a=vec3(0.62,0.56,0.44); a=mix(a,vec3(0.40,0.35,0.27),age*0.6); float on=smoothstep(0.0,0.6,P.lit.x-lvl); float fl=0.90+0.10*sin(P.misc.x*(5.0+3.0*h)+h*40.0)*sin(P.misc.x*2.3+h*9.0); r.emit=vec3(1.0,0.47,0.145)*P.lit.y*on*fl*(0.55+0.7*exp(-abs(op.z+0.1)*2.6)); r.rough=0.9; }
+  else if(m==9u){ float s=fbm(p*8.0+h*9.0,lod>0?3:1); a=vec3(0.30,0.055,0.030)*(0.78+0.4*s); a=mix(a,vec3(0.13,0.075,0.05)*(0.6+0.8*s),age*0.85); r.rough=mix(0.30,0.7,age); }
+  else if(m==10u){ a=mix(vec3(0.62,0.40,0.19),vec3(0.16,0.20,0.15),age*0.8); r.metal=0.95-0.5*age; r.rough=0.32+0.3*age; }
+  else if(m==13u){ a=mix(vec3(0.95,0.64,0.24),vec3(0.42,0.27,0.12),age*0.75); r.metal=1.0; r.rough=0.24+0.3*age; }
+  else if(m==14u){ a=vec3(0.018,0.018,0.022); r.rough=0.5; }           // 雨燕
+  else if(m==15u){ a=vec3(0.90,0.91,0.95); r.rough=0.9; r.emit=vec3(0.02)*P.hor.rgb; } // 雪片
+  else if(m==16u){ a=vec3(0.075,0.085,0.12)*(0.8+0.4*fbm(p*20.0,2)); r.rough=0.85; }  // 衣
+  else if(m==17u){ a=vec3(0.45,0.30,0.21); r.rough=0.55; }
+  else if(m==18u){ a=vec3(0.8,0.6,0.4); r.emit=vec3(1.0,0.50,0.17)*P.lit.z; }          // 灯笼
+  else if(m==19u){ float s=fbm(wp*1.3,3); a=mix(vec3(0.030,0.052,0.028),vec3(0.062,0.080,0.032),s)*(0.6+0.8*h); r.rough=0.8; } // 松
+  else if(m==20u){ a=vec3(0.10,0.070,0.050); r.rough=0.9; }
+  else { a=vec3(0.5); }
+  if(isWood){ float s=lod>0?fbm(wp*vec3(1.3,1.3,0.8)+3.0,4):0.5; vec3 old=mix(vec3(0.135,0.083,0.050),vec3(0.175,0.145,0.115),smoothstep(0.42,0.66,s))*(0.55+0.85*h); float lum=dot(a,vec3(0.35,0.5,0.15)); a=mix(a,old*(0.45+1.7*lum),age); r.rough=mix(r.rough,0.8,age); r.spec=0.04*(1.0-0.5*age); }
+  if(bump>0.0&&foot<0.004) r.rough=clamp(r.rough+0.12*(0.5-bump),0.2,1.0);
+  // 积雪：朝上、见天的面
+  if(P.mat.y>0.0&&n.z>0.35&&m!=15u&&m!=14u){ float c=smoothstep(0.35,0.75,n.z)*smoothstep(1.02-P.mat.y*1.05,1.02-P.mat.y*0.75,0.25+0.6*fbm(wp*1.7+5.0,3)+0.12*h); if(c>0.01&&!occ(wp+vec3(0,0,0.03),normalize(vec3(0.12,0.07,1)),40.0)){ a=mix(a,vec3(0.84,0.87,0.93),c); r.metal*=1.0-c; r.rough=mix(r.rough,0.9,c); r.n=normalize(mix(r.n,vec3(0,0,1),c*0.5)); r.emit*=1.0-c; } }
+  r.alb=a; return r;
+}
+float D(float c,float a2){ float k=c*c*(a2-1.0)+1.0; return a2/(PI*k*k); }
+float G1(float c,float a2){ return 2.0*c/(c+sqrt(a2+(1.0-a2)*c*c)); }
+vec3 bsdfCos(M m,vec3 v,vec3 l,vec3 F0){ float nl=dot(m.n,l),nv=max(dot(m.n,v),1e-3); if(nl<=0.0) return vec3(0); vec3 h=normalize(v+l); float a=m.rough*m.rough,a2=max(a*a,1e-5); vec3 F=F0+(1.0-F0)*pow(1.0-max(dot(v,h),0.0),5.0);
+  vec3 s=F*min(D(max(dot(m.n,h),0.0),a2)*G1(nl,a2)*G1(nv,a2)/(4.0*nv*nl),60.0); return (m.alb*(1.0-m.metal)*(1.0-F)/PI+s)*nl; }
+vec3 lamps(M m,vec3 x,vec3 v,vec3 F0){ if(pc.nL==0u) return vec3(0); // 蓄水池抽样选灯
+  float ws=0.0,wk=0.0; int s=-1; for(int i=0;i<6;i++){ int k=int(rf()*float(pc.nL)); vec3 d=L[2*k].xyz-x; float r2=dot(d,d)+0.04; float w=max(dot(m.n,d),0.0)*inversesqrt(r2)/r2*L[2*k+1].g; ws+=w; if(w>0.0&&rf()*ws<w){ s=k; wk=w; } }
+  if(s<0) return vec3(0); vec3 u=vec3(rf(),rf(),rf())*2.0-1.0; vec3 d=L[2*s].xyz+normalize(u+1e-4)*L[2*s].w-x; float r=length(d); vec3 l=d/r; vec3 f=bsdfCos(m,v,l,F0); if(max(f.r,max(f.g,f.b))<=0.0) return vec3(0); if(occ(x,l,r-0.02)) return vec3(0); return min(f*L[2*s+1].rgb/(r*r+0.02)*(ws/6.0)/wk*float(pc.nL),vec3(12.0)); }
+void main(){
+  uvec2 px=gl_GlobalInvocationID.xy; if(px.x>=pc.W||px.y>=pc.Hh) return; uint pi=px.x+px.y*pc.W; vec4 sum=vec4(0),sa=vec4(0),sn=vec4(0);
+  float pixA=2.0*P.cam.w/float(pc.Hh); pixH=uvec2(pcg(pi*2u+1u+pc.seed*0x51633E2Du),pcg(pi*2u+77u+pc.seed*0x2545F491u));
+  for(uint s=0u;s<pc.spp;s++){
+    seqN=pc.first+s; rs=pcg(pi+pcg(seqN*131u+pc.seed*7919u));
+    vec2 j=ld2(0u); vec2 g=vec2(px)+vec2(0.5)+vec2(j.x<0.5?sqrt(2.0*j.x)-1.0:1.0-sqrt(2.0-2.0*j.x),j.y<0.5?sqrt(2.0*j.y)-1.0:1.0-sqrt(2.0-2.0*j.y))*0.85;
+    vec2 uv=(g-0.5*vec2(pc.W,pc.Hh))/float(pc.Hh)*2.0*P.cam.w; vec3 rd=normalize(P.Fw.xyz+uv.x*P.R.xyz-uv.y*P.U.xyz), ro=P.cam.xyz;
+    if(P.R.w>0.0){ vec2 q=ld2(1u); float a=q.x*2.0*PI,r=sqrt(q.y)*P.R.w; vec3 fp=ro+rd*(P.U.w/dot(rd,P.Fw.xyz)); ro+=(cos(a)*P.R.xyz+sin(a)*P.U.xyz)*r; rd=normalize(fp-ro); }
+    vec3 T=vec3(1),C=vec3(0); vec3 alb0=vec3(0),n0=vec3(0); float z0=1e4; bool specB=true; float footA=0.0;
+    for(uint b=0u;b<=pc.bounces;b++){
+      rayQueryEXT q; rayQueryInitializeEXT(q,tlas,gl_RayFlagsOpaqueEXT,b==0u?0xFF:0x02,ro,1e-3,rd,6000.0); while(rayQueryProceedEXT(q)){}
+      bool hit=rayQueryGetIntersectionTypeEXT(q,true)!=gl_RayQueryCommittedIntersectionNoneEXT; float t=hit?rayQueryGetIntersectionTEXT(q,true):6000.0;
+      if(P.fog.w>0.0){ // 雾：解析透过率 + 一次散射（带真实遮挡，所以有光柱）
+        float tau=fogTau(ro,rd,t,P); float Tr=exp(-tau); if(b==0u||tau>0.02){ float A=1.0-Tr; float ts=-log(1.0-(b==0u?ld2(2u).x:rf())*A); float e0=exp(-max(ro.z,0.0)/P.fog2.x)*P.fog.w; float d=abs(rd.z)<1e-4?ts/e0:-P.fog2.x/rd.z*log(max(1.0-ts*rd.z/(e0*P.fog2.x),1e-6)); vec3 x=ro+rd*min(d,t); float g=P.fog2.y,c=dot(rd,P.sun.xyz); float ph=(1.0-g*g)/(4.0*PI*pow(1.0+g*g-2.0*g*c,1.5)); vec3 S=P.fog.rgb;
+          if(b==0u&&P.fog2.z>0.0) S*=mix(1.0,0.45+1.15*fbm(vec3(x.xy*0.020+P.misc.x*0.02,x.z*0.055)+vec3(0,0,P.misc.x*0.03),4),P.fog2.z);
+          float ml=max(P.sunC.r,P.sunC.b); if(ml>1e-3&&b<2u){ if(!occ(x,P.sun.xyz,400.0)) S+=P.sunC.rgb*ph*exp(-P.fog.w*P.fog2.x*exp(-max(x.z,0.0)/P.fog2.x)/max(P.sun.z,0.08)); }
+          for(int i=0;i<1&&pc.nL>0u&&b==0u;i++){ int k=int(rf()*float(pc.nL)); vec3 dl=L[2*k].xyz-x; float r2=dot(dl,dl)+1.0; S+=min(L[2*k+1].rgb*float(pc.nL)/(4.0*PI*r2),vec3(3.0))*0.6; }
+          C+=T*A*S; T*=Tr; } }
+      if(!hit){ if(b==0u){ vec3 c=sky(rd,P,1); C+=T*c; alb0=vec3(1); } else C+=T*sky(rd,P,0); break; }
+      uint ii=uint(rayQueryGetIntersectionInstanceCustomIndexEXT(q,true)),pr=uint(rayQueryGetIntersectionPrimitiveIndexEXT(q,true)); vec2 bc=rayQueryGetIntersectionBarycentricsEXT(q,true); mat4x3 o2w=rayQueryGetIntersectionObjectToWorldEXT(q,true);
+      vec3 op=rayQueryGetIntersectionObjectRayOriginEXT(q,true)+t*rayQueryGetIntersectionObjectRayDirectionEXT(q,true); Inst it=In[ii]; uint k=(it.to+pr)*3u; uint i0=I[k]+it.vo,i1=I[k+1u]+it.vo,i2=I[k+2u]+it.vo; vec4 v0=V[i0],v1=V[i1],v2=V[i2];
+      vec3 on=octD(floatBitsToUint(v0.w))*(1.0-bc.x-bc.y)+octD(floatBitsToUint(v1.w))*bc.x+octD(floatBitsToUint(v2.w))*bc.y; mat3 m3=mat3(o2w);
+      if(it.mat==NOHIT){ Part q2=Pt[TP[floatBitsToUint(it.sc.w)+pr]]; vec4 h4=vec4(op,1.0); op=vec3(dot(q2.r0,h4),dot(q2.r1,h4),dot(q2.r2,h4)); it.mat=q2.mat; it.seed=q2.seed+it.seed; it.sc.xyz=vec3(1.0); on=normalize(on); vec3 psc=q2.sc.xyz; op*=psc; }
+      vec3 is2=1.0/(it.sc.xyz*it.sc.xyz); vec3 n=normalize(m3*(on*is2)); vec3 ng=normalize(m3*(cross(v1.xyz-v0.xyz,v2.xyz-v0.xyz)*is2/1.0)); 
+      { vec3 e1=m3*(v1.xyz-v0.xyz),e2=m3*(v2.xyz-v0.xyz); ng=normalize(cross(e1,e2)); } if(dot(ng,rd)>0.0) ng=-ng; if(dot(n,ng)<0.0) n=-n;
+      vec3 x=ro+rd*t; footA+=t*pixA; M m; m.alb=vec3(0.4); m.n=n; m.emit=vec3(0); m.rough=0.6; m.metal=0.0; m.spec=0.04; if(dot(m.n,rd)>-0.02) m.n=normalize(m.n-rd*(dot(m.n,rd)+0.02)); vec3 v=-rd; vec3 F0=mix(vec3(m.spec),m.alb,m.metal);
+      if(b==0u){ alb0=mix(m.alb,F0,m.metal)+0.04; n0=m.n; z0=t; }
+      if(max(m.emit.r,m.emit.g)>0.0) C+=T*(b==0u?m.emit:min(m.emit,vec3(specB?20.0:6.0)));
+      vec3 o=x+ng*(1.5e-3+t*2e-5);
+      // 太阳（或月亮）直射，按日轮大小取样 -> 软影
+      if(P.sunC.r+P.sunC.b>1e-3){ vec2 u=b==0u?ld2(3u):vec2(rf(),rf()); vec3 tx,ty; basis(P.sun.xyz,tx,ty); float ct=mix(P.sun.w,1.0,u.x),st=sqrt(max(1.0-ct*ct,0.0)),ph=u.y*2.0*PI; vec3 l=normalize(P.sun.xyz*ct+(tx*cos(ph)+ty*sin(ph))*st); if(dot(l,ng)>0.0){ vec3 f=bsdfCos(m,v,l,F0); if(max(f.r,max(f.g,f.b))>1e-5&&!occ(o,l,3000.0)){ float ta=P.fog.w>0.0?exp(-P.fog.w*P.fog2.x*exp(-max(x.z,0.0)/P.fog2.x)/max(P.sun.z,0.10)):1.0; C+=T*f*P.sunC.rgb*ta; } } }
+      if(b<2u) C+=T*lamps(m,o,v,F0);
+      if(b==pc.bounces) break;
+      // 选瓣：镜面 / 漫反射
+      float nv=max(dot(m.n,v),0.0); vec3 Fv=F0+(1.0-F0)*pow(1.0-nv,5.0)*(1.0-m.rough*0.7); float ps=m.metal>0.5?clamp(m.metal,0.5,0.98):clamp(max(Fv.r,Fv.g)*(m.rough<0.2?1.5:1.0),0.03,0.9); if(m.rough>0.66&&m.metal<0.5) ps=0.0;
+      if(rf()<ps){ float a=m.rough*m.rough; vec2 u=vec2(rf(),rf()); float ct=sqrt((1.0-u.x)/(1.0+(a*a-1.0)*u.x)),st=sqrt(max(1.0-ct*ct,0.0)),ph=u.y*2.0*PI; vec3 tx,ty; basis(m.n,tx,ty); vec3 h=normalize(m.n*ct+(tx*cos(ph)+ty*sin(ph))*st); vec3 l=reflect(rd,h); if(dot(l,ng)<=0.0) break; float vh=max(dot(v,h),1e-3),nh=max(dot(m.n,h),1e-3),nl=max(dot(m.n,l),1e-3); vec3 F=F0+(1.0-F0)*pow(1.0-vh,5.0); T*=min(F*G1(nl,a*a)*G1(max(nv,1e-3),a*a)*vh/(nh*max(nv,1e-3)),vec3(1.5))/ps; rd=l; specB=m.rough<0.3; }
+      else { vec2 u=b==0u?ld2(4u):vec2(rf(),rf()); float z=1.0-2.0*u.x,ph=u.y*2.0*PI; vec3 l=normalize(m.n+vec3(sqrt(max(1.0-z*z,0.0))*vec2(cos(ph),sin(ph)),z)*0.999); if(dot(l,ng)<=0.0) l=normalize(l-2.0*dot(l,ng)*ng); T*=m.alb*(1.0-m.metal)*(1.0-m.spec)/(1.0-ps); rd=l; specB=false; }
+      ro=o; if(b>=1u){ float k=clamp(max(T.r,max(T.g,T.b)),0.05,0.95); if(rf()>k) break; T/=k; }
+    }
+    if(any(isnan(C))||any(isinf(C))) C=vec3(0); float lm=max(C.r,max(C.g,C.b)); float cl=P.misc.y; if(lm>cl) C*=cl/lm; sum+=vec4(C,1); sa+=vec4(alb0,min(z0,6000.0)); sn+=vec4(n0,1);
+  }
+  if(pc.first==0u){ acc[pi]=sum; aux[pi]=sa; nrm[pi]=sn; } else { acc[pi]+=sum; aux[pi]+=sa; nrm[pi]+=sn; }
+}

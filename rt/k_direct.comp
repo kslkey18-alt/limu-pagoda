@@ -1,0 +1,11 @@
+#version 460
+#extension GL_EXT_ray_query : require
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x=8,local_size_y=8) in;
+#include "common.glsl"
+#include "wf.glsl"
+
+bool occ(vec3 o,vec3 d,float tm){ rayQueryEXT q; rayQueryInitializeEXT(q,tlas,gl_RayFlagsOpaqueEXT|gl_RayFlagsTerminateOnFirstHitEXT,0x02,o,1e-3,d,tm); while(rayQueryProceedEXT(q)){} return rayQueryGetIntersectionTypeEXT(q,true)!=gl_RayQueryCommittedIntersectionNoneEXT; }
+void main(){ uvec2 px=gl_GlobalInvocationID.xy; if(px.x>=pc.W||px.y>=pc.Hh) return; uint pi=px.x+px.y*pc.W,r=pi*5u; vec3 o=Rq[r].xyz; vec4 s=Rq[r+2u];
+  if(s.r+s.g+s.b>1e-5){ if(!occ(o,octU(floatBitsToUint(s.w)),3000.0)) addC(pi,s.rgb); }
+  if(pc.nL>0u){ vec4 c=Rq[r+4u]; if(c.r+c.g+c.b>1e-5){ vec3 d=Rq[r+3u].xyz-o; float l=length(d); if(!occ(o,d/l,l-0.02)) addC(pi,c.rgb); } } }

@@ -1,0 +1,13 @@
+#version 460
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=0,std430) readonly buffer B0 { vec4 acc[]; }; layout(binding=1,std430) readonly buffer B1 { vec4 aux[]; }; layout(binding=2,std430) readonly buffer B2 { vec4 nrm[]; };
+layout(binding=3,std430) buffer B3 { vec4 o[]; }; layout(binding=4,std430) buffer B4 { vec4 s[]; };
+layout(push_constant) uniform PC { uint W,H,step,pass; float a,b,c,d; } pc;
+// 先除掉反照率（保住木纹），对光照做保边小波滤波，最后乘回去。w 通道带着局部方差
+void main(){ ivec2 p=ivec2(gl_GlobalInvocationID.xy); if(p.x>=int(pc.W)||p.y>=int(pc.H)) return; int i=p.x+p.y*int(pc.W); vec3 al=aux[i].rgb/max(acc[i].a,1.0);
+  if(pc.pass==0u){ vec3 m=vec3(0); float m1=0.0,m2=0.0,w=0.0; for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){ ivec2 q=clamp(p+ivec2(x,y),ivec2(0),ivec2(pc.W-1u,pc.H-1u)); int j=q.x+q.y*int(pc.W); vec3 c=acc[j].rgb/max(acc[j].a,1.0)/max(aux[j].rgb/max(acc[j].a,1.0),vec3(0.02)); float l=dot(c,vec3(0.3,0.6,0.1)); m1+=l; m2+=l*l; w+=1.0; } float va=max(m2/w-(m1/w)*(m1/w),0.0); o[i]=vec4(acc[i].rgb/max(acc[i].a,1.0)/max(al,vec3(0.02)),va); return; }
+  if(pc.pass==99u){ o[i]=s[i]; o[i].a=1.0; return; }
+  vec4 c0=s[i]; vec4 n0=nrm[i]/max(nrm[i].w,1.0); float z0=aux[i].w/max(acc[i].a,1.0); float l0=dot(c0.rgb,vec3(0.3,0.6,0.1)); float sd=sqrt(c0.a)*1.6+1e-4+0.010*l0; vec3 sum=vec3(0); float vs=0.0,ws=0.0; const float k[3]=float[3](0.375,0.25,0.0625); int st=int(pc.step);
+  for(int y=-2;y<=2;y++)for(int x=-2;x<=2;x++){ ivec2 q=p+ivec2(x,y)*st; if(q.x<0||q.y<0||q.x>=int(pc.W)||q.y>=int(pc.H)) continue; int j=q.x+q.y*int(pc.W); vec4 c=s[j]; vec3 n=nrm[j].xyz/max(nrm[j].w,1.0); float z=aux[j].w/max(acc[j].a,1.0); vec3 a2=aux[j].rgb/max(acc[j].a,1.0);
+    float w=k[abs(x)]*k[abs(y)]*pow(clamp(dot(n,n0.xyz)/max(length(n)*length(n0.xyz),1e-3),0.0,1.0),48.0)*exp(-abs(z-z0)/(0.012*z0+1e-3)/float(st)*0.7-dot(abs(a2-al),vec3(3.0)))*exp(-abs(dot(c.rgb,vec3(0.3,0.6,0.1))-l0)/sd); if(x==0&&y==0) w=k[0]*k[0]; sum+=c.rgb*w; vs+=c.a*w*w; ws+=w; }
+  o[i]=vec4(sum/ws,vs/(ws*ws)); if(pc.a>0.5) o[i]=vec4(o[i].rgb*max(al,vec3(0.02)),1.0); }

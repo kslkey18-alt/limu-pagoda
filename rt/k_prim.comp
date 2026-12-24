@@ -1,0 +1,15 @@
+#version 460
+#extension GL_EXT_ray_query : require
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x=8,local_size_y=8) in;
+#include "common.glsl"
+#include "wf.glsl"
+
+void main(){ uvec2 px=gl_GlobalInvocationID.xy; if(px.x>=pc.W||px.y>=pc.Hh) return; uint pi=px.x+px.y*pc.W; seedPix(pi,1u); vec3 ro,rd; camRay(px,ro,rd);
+  if(pc.sidx==0u){ acc[pi]=vec4(0); aux[pi]=vec4(0); nrm[pi]=vec4(0); }
+  rayQueryEXT q; rayQueryInitializeEXT(q,tlas,gl_RayFlagsOpaqueEXT,0xFF,ro,1e-3,rd,6000.0); while(rayQueryProceedEXT(q)){}
+  if(X[2].z>0.0){ bool no=rayQueryGetIntersectionTypeEXT(q,true)==gl_RayQueryCommittedIntersectionNoneEXT; float tc,te; if(cloudHit(ro,rd,no?30000.0:rayQueryGetIntersectionTEXT(q,true),tc,te)){ Hit[pi]=uvec4(0xFFFFFFFEu,floatBitsToUint(te),0,floatBitsToUint(tc)); return; } }
+  if(rayQueryGetIntersectionTypeEXT(q,true)==gl_RayQueryCommittedIntersectionNoneEXT){ Hit[pi]=uvec4(0xFFFFFFFFu,0,0,floatBitsToUint(6000.0)); return; }
+  float t=rayQueryGetIntersectionTEXT(q,true); uint id=uint(rayQueryGetIntersectionInstanceIdEXT(q,true)); uvec4 h=uvec4(id,uint(rayQueryGetIntersectionPrimitiveIndexEXT(q,true)),packUnorm2x16(rayQueryGetIntersectionBarycentricsEXT(q,true)),floatBitsToUint(t));
+  if(P.mat.y>0.0){ vec3 x=ro+rd*(t-0.02)+vec3(0,0,0.03); rayQueryEXT r; rayQueryInitializeEXT(r,tlasP,gl_RayFlagsOpaqueEXT|gl_RayFlagsTerminateOnFirstHitEXT,0x02,x,0.06,normalize(vec3(0.12,0.07,1)),45.0); while(rayQueryProceedEXT(r)){} if(rayQueryGetIntersectionTypeEXT(r,true)==gl_RayQueryCommittedIntersectionNoneEXT) h.x|=0x80000000u; }
+  Hit[pi]=h; }
