@@ -4,7 +4,7 @@
 
 ## 直接能看的
 
-- `web/index.html`：可拆的 3D 模型，单文件，下载后用浏览器打开就能看，不用联网。
+- **[在线打开](https://kslkey18-alt.github.io/limu-pagoda/)**，或下载 `web/index.html`：可拆的 3D 模型，单文件，下载后用浏览器打开就能看，不用联网。
 - `pc/limu.blend`：Blender 工程（4.3.2 生成），含 14 台机位和逐帧光照，默认 EEVEE，可切 Cycles。没有云海、字幕和配乐；没在电脑上测试过。
 
 ## 目录
